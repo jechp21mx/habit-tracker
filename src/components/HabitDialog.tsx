@@ -11,7 +11,7 @@ interface Form {
   icon: string; title: string; description: string; type: HabitType;
   target: string; unit: string; step: string;
   skind: SKind; days: number[]; times: string; every: string;
-  timeWindow: TimeWindow; time: string; category: string; start: string; color: string;
+  timeWindow: TimeWindow; time: string; category: string; start: string; color: string; shared: boolean;
 }
 
 function formFrom(src: Partial<HabitTemplate & Habit> & { target?: number; schedule?: Schedule }, colorIndex: number): Form {
@@ -33,6 +33,7 @@ function formFrom(src: Partial<HabitTemplate & Habit> & { target?: number; sched
     category: src.category || '',
     start: todayKey(),
     color: src.color || COLORS[colorIndex % COLORS.length],
+    shared: src.shared ?? false,
   };
 }
 
@@ -93,6 +94,7 @@ export function HabitDialog({ open, habit, template, onClose }: {
       step: Number(f.step) > 0 ? Number(f.step) : 1,
       icon: f.icon.trim(),
       category: f.category.trim(),
+      shared: f.shared,
     };
 
     update(d => {
@@ -258,6 +260,14 @@ export function HabitDialog({ open, habit, template, onClose }: {
             </label>
           )}
         </div>
+
+        <label className="share-toggle">
+          <span>
+            <strong>Share with my groups</strong>
+            <small>Friends in your groups can see this habit, your progress on it, and cheer you on.</small>
+          </span>
+          <input type="checkbox" className="switch" checked={f.shared} onChange={e => set('shared', e.target.checked)} />
+        </label>
 
         <fieldset>
           <legend>Color</legend>

@@ -35,6 +35,9 @@ export interface Outbox {
   deletedHabits: string[]; // habit ids deleted
   logs: string[];          // "YYYY-MM-DD|habitId" check-ins added, edited or cleared
   prefs: boolean;
+  /** Change counter per item, so an upload only clears what it actually sent (see confirmUploaded) */
+  revs?: Record<string, number>;
+  rev?: number;
 }
 export interface SyncMeta {
   userId: string | null;     // which account this device's data belongs to
@@ -45,12 +48,53 @@ export interface SyncMeta {
 
 export const emptyOutbox = (): Outbox => ({ habits: [], deletedHabits: [], logs: [], prefs: false });
 export const outboxSize = (o: Outbox) => o.habits.length + o.deletedHabits.length + o.logs.length + (o.prefs ? 1 : 0);
-export const mergeOutbox = (a: Outbox, b: Outbox): Outbox => ({
-  habits: [...new Set([...a.habits, ...b.habits])],
-  deletedHabits: [...new Set([...a.deletedHabits, ...b.deletedHabits])],
-  logs: [...new Set([...a.logs, ...b.logs])],
-  prefs: a.prefs || b.prefs,
-});
+const keysOf = (o: Outbox) => [
+  ...o.habits.map(id => `h:${id}`),
+  ...o.deletedHabits.map(id => `d:${id}`),
+  ...o.logs.map(k => `l:${k}`),
+  ...(o.prefs ? ['p'] : []),
+];
+
+/** Adds `delta` to the outbox and stamps each changed item with a new change number. */
+export const mergeOutbox = (a: Outbox, delta: Outbox): Outbox => {
+  const rev = (a.rev ?? 0) + 1;
+  const revs = { ...(a.revs ?? {}) };
+  for (const k of keysOf(delta)) revs[k] = rev;
+  return {
+    habits: [...new Set([...a.habits, ...delta.habits])],
+    deletedHabits: [...new Set([...a.deletedHabits, ...delta.deletedHabits])],
+    logs: [...new Set([...a.logs, ...delta.logs])],
+    prefs: a.prefs || delta.prefs,
+    revs,
+    rev,
+  };
+};
+
+/**
+ * After a successful upload of `sent`, removes those items from `current`, except ones that
+ * changed again while the upload was running (their change number is newer), so nothing is lost.
+ */
+export const confirmUploaded = (current: Outbox, sent: Outbox): Outbox => {
+  const revs = { ...(current.revs ?? {}) };
+  const done = (k: string) => (current.revs?.[k] ?? 0) <= (sent.revs?.[k] ?? 0);
+  const keep = (prefix: string) => (x: string) => {
+    const k = `${prefix}:${x}`;
+    if (!done(k)) return true;
+    delete revs[k];
+    return false;
+  };
+  const sentHabits = new Set(sent.habits), sentDeleted = new Set(sent.deletedHabits), sentLogs = new Set(sent.logs);
+  const prefsDone = sent.prefs && done('p');
+  if (prefsDone) delete revs.p;
+  return {
+    habits: current.habits.filter(x => !sentHabits.has(x) || keep('h')(x)),
+    deletedHabits: current.deletedHabits.filter(x => !sentDeleted.has(x) || keep('d')(x)),
+    logs: current.logs.filter(x => !sentLogs.has(x) || keep('l')(x)),
+    prefs: current.prefs && !prefsDone,
+    revs,
+    rev: current.rev,
+  };
+};
 
 export function loadSyncMeta(): SyncMeta {
   const empty: SyncMeta = { userId: null, lastPulled: null, lastSyncedAt: null, outbox: emptyOutbox() };

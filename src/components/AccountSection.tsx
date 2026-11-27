@@ -1,7 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getSupabase } from '@/lib/supabase';
+import { fetchProfile, type Profile } from '@/lib/social';
+import { ProfileEditor } from './ProfileEditor';
 import { useApp } from './HabitApp';
 import { Setting } from './ui';
 
@@ -31,6 +33,15 @@ export function AccountSection() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const userId = account.user?.id;
+
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb || !userId) return;
+    fetchProfile(sb, userId).then(setProfile).catch(() => setProfile(null));
+  }, [userId]);
 
   if (!account.configured) {
     return (
@@ -62,6 +73,22 @@ export function AccountSection() {
       <Setting title="Signed in" desc={account.user.email}>
         <button className="btn small" onClick={() => void account.signOut()}>Sign out</button>
       </Setting>
+
+      <div className="setting account-password">
+        <div>
+          <div className="name">Group profile</div>
+          <p className="muted small">
+            {profile?.displayName ? <>{profile.avatar} {profile.displayName}. This is how friends in your groups see you.</> : 'Pick the name and emoji friends in your groups will see.'}
+          </p>
+          {editingProfile && account.user && (
+            <ProfileEditor
+              compact userId={account.user.id} email={account.user.email} profile={profile ?? null}
+              onSaved={p => { setProfile(p); setEditingProfile(false); toast('Profile saved'); }}
+            />
+          )}
+        </div>
+        {!editingProfile && <button className="btn small" onClick={() => setEditingProfile(true)}>Edit</button>}
+      </div>
 
       <div className="setting account-password">
         <div>

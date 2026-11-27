@@ -62,6 +62,7 @@ export function normalizeHabit(h: Partial<Habit> & Record<string, unknown>): Hab
     archivedAt: h.archivedAt || null,
     order: h.order ?? 0,
     versions,
+    shared: !!h.shared,
     ...(typeof h.updatedAt === 'number' ? { updatedAt: h.updatedAt } : {}),
   };
 }

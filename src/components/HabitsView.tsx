@@ -56,6 +56,7 @@ export function HabitsView() {
           <div className="row-title">
             <span className="name">{h.title}</span>
             {h.category && <span className="tag">{h.category}</span>}
+            {h.shared && <span className="tag shared">Shared</span>}
           </div>
           <div className="row-meta">{meta.join(' · ')}</div>
           {h.description && <div className="row-meta">{h.description}</div>}

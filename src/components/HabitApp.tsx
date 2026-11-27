@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { today, todayKey, toKey, nowHM, sameDay, parseKey } from '@/lib/dates';
 import { chime, haptic } from '@/lib/feedback';
 import { dueOn, findHabit, getLog, isDone, isVacation, rule, setLog } from '@/lib/model';
-import { clearSyncMeta, loadState, loadSyncMeta, outboxSize, saveState, saveSyncMeta } from '@/lib/storage';
+import { clearSyncMeta, emptyOutbox, loadState, loadSyncMeta, mergeOutbox, outboxSize, saveState, saveSyncMeta } from '@/lib/storage';
 import { getSupabase, syncConfigured } from '@/lib/supabase';
 import { addToOutbox, everything, recordChanges, SyncEngine, type SyncStatus } from '@/lib/sync';
 import { defaultState } from '@/lib/model';
@@ -15,6 +15,8 @@ import { TodayView } from './TodayView';
 import { InsightsView } from './InsightsView';
 import { HabitsView } from './HabitsView';
 import { SettingsView } from './SettingsView';
+import { GroupView } from './GroupView';
+import { joinGroup } from '@/lib/social';
 import { TabIcon, PlusIcon } from './icons';
 
 // ---------- Context ----------
@@ -64,10 +66,12 @@ export function useApp() {
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'today', label: 'Today' },
+  { id: 'group', label: 'Group' },
   { id: 'insights', label: 'Insights' },
   { id: 'habits', label: 'Habits' },
   { id: 'settings', label: 'Settings' },
 ];
+const PENDING_JOIN_KEY = 'habit-tracker-pending-join';
 const tabFromHash = (): Tab => {
   const t = window.location.hash.slice(1);
   return TABS.some(x => x.id === t) ? (t as Tab) : 'today';
@@ -96,6 +100,12 @@ export default function HabitApp() {
 
   // Load saved data (browser only)
   useEffect(() => {
+    // Invite links look like /#join/CODE. Remember the code so it survives the trip through sign-in.
+    const m = window.location.hash.match(/^#join\/([\w-]+)/);
+    if (m) {
+      try { localStorage.setItem(PENDING_JOIN_KEY, m[1]); } catch {}
+      window.history.replaceState(null, '', `${window.location.pathname}#group`);
+    }
     const loaded = loadState();
     stateRef.current = loaded;
     const now = today();
@@ -361,7 +371,7 @@ export default function HabitApp() {
         next.habits.forEach(h => { h.updatedAt ??= now; });
       }
       applyRemote(next);
-      saveSyncMeta({ userId: user.id, lastPulled: null, lastSyncedAt: null, outbox: everything(next) });
+      saveSyncMeta({ userId: user.id, lastPulled: null, lastSyncedAt: null, outbox: mergeOutbox(emptyOutbox(), everything(next)) });
     }
 
     const engine = new SyncEngine(sb, user.id, () => stateRef.current!, applyRemote, (status, at) => {
@@ -386,6 +396,24 @@ export default function HabitApp() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, s === null, applyRemote]);
+
+  // Finish joining a group from an invite link once signed in
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb || !user) return;
+    let code: string | null = null;
+    try { code = localStorage.getItem(PENDING_JOIN_KEY); } catch {}
+    if (!code) return;
+    try { localStorage.removeItem(PENDING_JOIN_KEY); } catch {}
+    joinGroup(sb, code)
+      .then(g => {
+        try { localStorage.setItem('habit-tracker-group', g.id); } catch {}
+        toast(`You joined ${g.name} 🎉`);
+        window.location.hash = '#group';
+        setTab('group');
+      })
+      .catch(e => toast(`Couldn't join the group: ${(e as Error).message}`));
+  }, [user, toast]);
 
   // Signing in is required: send signed-out visitors to the sign-in page
   useEffect(() => {
@@ -453,6 +481,7 @@ export default function HabitApp() {
       <main>
         <section className="view" key={tab}>
           {tab === 'today' && <TodayView />}
+          {tab === 'group' && <GroupView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'habits' && <HabitsView />}
           {tab === 'settings' && <SettingsView />}

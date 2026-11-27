@@ -10,7 +10,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { defaultState, normalizeHabit } from './model';
 import type { AppState, Habit, Log, Prefs, RuleVersion } from './types';
-import { emptyOutbox, loadSyncMeta, mergeOutbox, outboxSize, saveSyncMeta, type Outbox } from './storage';
+import { confirmUploaded, emptyOutbox, loadSyncMeta, mergeOutbox, outboxSize, saveSyncMeta, type Outbox } from './storage';
 
 export type SyncStatus = 'disabled' | 'signed-out' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -73,7 +73,7 @@ interface HabitRow {
   id: string; user_id: string; title: string; description: string; type: string; unit: string; step: number;
   color: string; icon: string; category: string; time_window: string; time: string; created_on: string;
   archived_on: string | null; sort_order: number; versions: RuleVersion[]; client_updated_at: number;
-  updated_at?: string; deleted_at?: string | null;
+  shared?: boolean; updated_at?: string; deleted_at?: string | null;
 }
 interface LogRow {
   habit_id: string; date_key: string; user_id: string; value: number; completed: boolean; skipped: boolean;
@@ -85,15 +85,17 @@ const toHabitRow = (h: Habit, userId: string): HabitRow => ({
   id: h.id, user_id: userId, title: h.title, description: h.description, type: h.type, unit: h.unit, step: h.step,
   color: h.color, icon: h.icon, category: h.category, time_window: h.timeWindow, time: h.time,
   created_on: h.createdAt, archived_on: h.archivedAt, sort_order: h.order, versions: h.versions,
-  client_updated_at: h.updatedAt ?? Date.now(), deleted_at: null,
+  client_updated_at: h.updatedAt ?? Date.now(), shared: h.shared, deleted_at: null,
 });
 
-const fromHabitRow = (r: HabitRow): Habit => normalizeHabit({
+export const fromHabitRow = (r: HabitRow): Habit => normalizeHabit({
   id: r.id, title: r.title, description: r.description, type: r.type as Habit['type'], unit: r.unit,
   step: Number(r.step), color: r.color, icon: r.icon, category: r.category,
   timeWindow: r.time_window as Habit['timeWindow'], time: r.time, createdAt: r.created_on,
   archivedAt: r.archived_on, order: r.sort_order, versions: r.versions, updatedAt: Number(r.client_updated_at),
+  shared: !!r.shared,
 });
+export type { HabitRow };
 
 const chunks = <T,>(arr: T[], n: number) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 const later = (a: string, b: string) => (new Date(a).getTime() > new Date(b).getTime() ? a : b);
@@ -154,12 +156,13 @@ export class SyncEngine {
     const meta = loadSyncMeta();
     const since = meta.lastPulled ?? '1970-01-01T00:00:00Z';
 
-    const habitsRes = await this.sb.from('habits').select('*').gt('updated_at', since).order('updated_at');
+    // Only this user's rows: friends' shared habits are readable too, but they don't belong in your own list
+    const habitsRes = await this.sb.from('habits').select('*').eq('user_id', this.userId).gt('updated_at', since).order('updated_at');
     if (habitsRes.error) throw habitsRes.error;
 
     const logs: LogRow[] = [];
     for (let from = 0; ; from += 1000) {
-      const res = await this.sb.from('habit_logs').select('*').gt('updated_at', since).order('updated_at').range(from, from + 999);
+      const res = await this.sb.from('habit_logs').select('*').eq('user_id', this.userId).gt('updated_at', since).order('updated_at').range(from, from + 999);
       if (res.error) throw res.error;
       logs.push(...(res.data as LogRow[]));
       if (res.data.length < 1000) break;
@@ -228,14 +231,12 @@ export class SyncEngine {
 
   // ----- Push: this device → server -----
   private async push() {
-    const meta = loadSyncMeta();
-    const ob = meta.outbox;
+    // Upload a snapshot of the outbox. It stays saved on the device until the server confirms,
+    // so closing the app mid-upload never loses a change.
+    const ob = loadSyncMeta().outbox;
     if (!outboxSize(ob)) return;
-    // Take the outbox; edits made while pushing collect in a fresh one
-    meta.outbox = emptyOutbox();
-    saveSyncMeta(meta);
 
-    try {
+    {
       const s = this.getState();
       const exists = (id: string) => s.habits.some(h => h.id === id);
 
@@ -274,12 +275,10 @@ export class SyncEngine {
         const { error } = await this.sb.from('user_prefs').upsert(row);
         if (error) throw error;
       }
-    } catch (e) {
-      // Put the changes back so they're retried next time
-      const m = loadSyncMeta();
-      m.outbox = mergeOutbox(ob, m.outbox);
-      saveSyncMeta(m);
-      throw e;
     }
+    // Success: clear what was sent (anything edited again meanwhile stays queued)
+    const m = loadSyncMeta();
+    m.outbox = confirmUploaded(m.outbox, ob);
+    saveSyncMeta(m);
   }
 }

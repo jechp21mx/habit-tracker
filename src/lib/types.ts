@@ -29,6 +29,8 @@ export interface Habit {
   archivedAt: string | null;
   order: number;
   versions: RuleVersion[];
+  /** Visible to people in your groups */
+  shared: boolean;
   /** Device time (ms) of the last edit, used to resolve sync conflicts */
   updatedAt?: number;
 }
@@ -73,4 +75,4 @@ export interface HabitTemplate {
   schedule?: Schedule;
 }
 
-export type Tab = 'today' | 'insights' | 'habits' | 'settings';
+export type Tab = 'today' | 'group' | 'insights' | 'habits' | 'settings';
