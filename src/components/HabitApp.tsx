@@ -4,7 +4,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { today, todayKey, toKey, nowHM, sameDay, parseKey } from '@/lib/dates';
 import { chime, haptic } from '@/lib/feedback';
 import { dueOn, findHabit, getLog, isDone, isVacation, rule, setLog } from '@/lib/model';
-import { loadState, saveState } from '@/lib/storage';
+import { clearSyncMeta, loadState, loadSyncMeta, outboxSize, saveState, saveSyncMeta } from '@/lib/storage';
+import { getSupabase, syncConfigured } from '@/lib/supabase';
+import { addToOutbox, everything, recordChanges, SyncEngine, type SyncStatus } from '@/lib/sync';
+import { defaultState } from '@/lib/model';
 import type { AppState, Habit, HabitTemplate, Tab } from '@/lib/types';
 import { HabitDialog } from './HabitDialog';
 import { TodayView } from './TodayView';
@@ -40,6 +43,15 @@ interface AppCtxValue {
   popId: string | null;
   celebrate: (id: string) => void;
   install: { available: boolean; standalone: boolean; ios: boolean; run: () => Promise<void> };
+  account: {
+    configured: boolean;
+    user: { id: string; email: string } | null;
+    status: SyncStatus;
+    lastSyncedAt: number | null;
+    pending: number;
+    syncNow: () => void;
+    signOut: () => Promise<void>;
+  };
 }
 
 const AppCtx = createContext<AppCtxValue | null>(null);
@@ -94,16 +106,37 @@ export default function HabitApp() {
     setIos(/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   }, []);
 
+  // ---------- Cloud sync ----------
+  const engineRef = useRef<SyncEngine | null>(null);
+  const [user, setUser] = useState<{ id: string; email: string } | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(syncConfigured ? 'signed-out' : 'disabled');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [pending, setPending] = useState(0);
+
+  /** Every local change goes through here: save, record it for sync, schedule a push. */
+  const commit = useCallback((prev: AppState, next: AppState) => {
+    addToOutbox(recordChanges(prev, next));
+    stateRef.current = next;
+    saveState(next);
+    setS(next);
+    setPending(outboxSize(loadSyncMeta().outbox));
+    engineRef.current?.schedule();
+  }, []);
+
   const update = useCallback((fn: (draft: AppState) => void) => {
     if (!stateRef.current) return;
     const draft = structuredClone(stateRef.current);
     fn(draft);
-    stateRef.current = draft;
-    saveState(draft);
-    setS(draft);
-  }, []);
+    commit(stateRef.current, draft);
+  }, [commit]);
 
   const replaceState = useCallback((next: AppState) => {
+    if (!stateRef.current) return;
+    commit(stateRef.current, structuredClone(next));
+  }, [commit]);
+
+  /** Changes that came from the cloud: save locally, but don't send them back. */
+  const applyRemote = useCallback((next: AppState) => {
     stateRef.current = next;
     saveState(next);
     setS(next);
@@ -114,6 +147,17 @@ export default function HabitApp() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToastMsg(null), 2600);
   }, []);
+
+  // A failed email link lands here with ?error=…; explain it and tidy the address bar
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('error_code');
+    if (!params.get('error') && !code) return;
+    toast(code === 'otp_expired'
+      ? 'That sign-in link was already used or expired. Request a new one in Settings.'
+      : `Sign-in failed: ${params.get('error_description') || params.get('error')}`);
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+  }, [toast]);
 
   const celebrate = useCallback((id: string) => {
     const prefs = stateRef.current?.prefs;
@@ -270,6 +314,90 @@ export default function HabitApp() {
     };
   }, [openDialog]);
 
+  // Track the signed-in user
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb) return;
+    const toUser = (u: { id: string; email?: string } | null | undefined) => (u ? { id: u.id, email: u.email || '' } : null);
+    sb.auth.getSession().then(({ data }) => setUser(toUser(data.session?.user)));
+    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+      // Don't call Supabase from inside this callback (it can deadlock); just update state
+      const next = toUser(session?.user);
+      setUser(prev => (prev?.id === next?.id ? prev : next));
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // Start/stop the sync engine when the user signs in or out
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb || !user || !s) {
+      engineRef.current?.stop();
+      engineRef.current = null;
+      if (syncConfigured) setSyncStatus('signed-out');
+      return;
+    }
+    if (engineRef.current) return;
+
+    const meta = loadSyncMeta();
+    if (meta.userId !== user.id) {
+      const cur = stateRef.current!;
+      let next = cur;
+      if (meta.userId) {
+        // This device held another account's data: start fresh for this account
+        next = defaultState();
+      } else {
+        // First sign-in on this device: upload what's here (the one-time import)
+        next = structuredClone(cur);
+        const now = Date.now();
+        next.habits.forEach(h => { h.updatedAt ??= now; });
+      }
+      applyRemote(next);
+      saveSyncMeta({ userId: user.id, lastPulled: null, lastSyncedAt: null, outbox: everything(next) });
+    }
+
+    const engine = new SyncEngine(sb, user.id, () => stateRef.current!, applyRemote, (status, at) => {
+      setSyncStatus(status);
+      setLastSyncedAt(at);
+      setPending(outboxSize(loadSyncMeta().outbox));
+    });
+    engineRef.current = engine;
+    void engine.sync();
+
+    const syncNow = () => void engine.sync();
+    const onVisible = () => { if (document.visibilityState === 'visible') syncNow(); };
+    window.addEventListener('online', syncNow);
+    document.addEventListener('visibilitychange', onVisible);
+    const iv = setInterval(syncNow, 60000);
+    return () => {
+      window.removeEventListener('online', syncNow);
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(iv);
+      engine.stop();
+      if (engineRef.current === engine) engineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, s === null, applyRemote]);
+
+  const syncNow = useCallback(() => { void engineRef.current?.sync(); }, []);
+
+  const signOut = useCallback(async () => {
+    const sb = getSupabase();
+    if (!sb) return;
+    const engine = engineRef.current;
+    if (engine) {
+      await engine.sync();
+      const left = outboxSize(loadSyncMeta().outbox);
+      if (left && !confirm(`${left} change${left === 1 ? " hasn't" : "s haven't"} reached the cloud yet (you may be offline). Sign out anyway and lose them?`)) return;
+    }
+    await sb.auth.signOut();
+    clearSyncMeta();
+    applyRemote(defaultState());
+    setUser(null);
+    setPending(0);
+    toast('Signed out. Your habits are safe in your account.');
+  }, [applyRemote, toast]);
+
   const runInstall = useCallback(async () => {
     if (!installEvent) return;
     await installEvent.prompt();
@@ -281,15 +409,24 @@ export default function HabitApp() {
     s, update, replaceState, selected: selectedState, setSelected, goDay, viewMonth: viewMonthState, setViewMonth, openDialog, toast,
     timers, timerValue, startTimer, pauseTimer, cancelTimer, popId, celebrate,
     install: { available: !!installEvent, standalone, ios, run: runInstall },
+    account: { configured: syncConfigured, user, status: syncStatus, lastSyncedAt, pending, syncNow, signOut },
   } : null), [s, update, replaceState, selectedState, goDay, viewMonthState, openDialog, toast, timers, timerValue,
-    startTimer, pauseTimer, cancelTimer, popId, celebrate, installEvent, standalone, ios, runInstall]);
+    startTimer, pauseTimer, cancelTimer, popId, celebrate, installEvent, standalone, ios, runInstall,
+    user, syncStatus, lastSyncedAt, pending, syncNow, signOut]);
 
   if (!value) return <div className="boot" aria-busy="true" />;
 
   return (
     <AppCtx.Provider value={value}>
       <header className="appbar">
-        <div className="brand">Habits</div>
+        <div className="brand">
+          Habits
+          {user && (
+            <a href="#settings" className={`sync-pill ${syncStatus}`} title="Cloud sync status">
+              {{ syncing: 'Syncing…', synced: 'Synced', offline: 'Offline', error: 'Sync issue', 'signed-out': '', disabled: '' }[syncStatus]}
+            </a>
+          )}
+        </div>
         <nav className="tabs" aria-label="Main">
           {TABS.map(t => (
             <a key={t.id} href={`#${t.id}`} aria-current={tab === t.id ? 'page' : undefined}>

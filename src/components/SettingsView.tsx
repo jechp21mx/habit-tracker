@@ -7,6 +7,7 @@ import { defaultState, findHabit, hydrate, isDone } from '@/lib/model';
 import type { AppState, Prefs } from '@/lib/types';
 import { useApp } from './HabitApp';
 import { Setting, Switch } from './ui';
+import { AccountSection } from './AccountSection';
 
 function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -20,7 +21,7 @@ function download(name: string, text: string, type: string) {
 }
 
 export function SettingsView() {
-  const { s, update, replaceState, toast, install } = useApp();
+  const { s, update, replaceState, toast, install, account } = useApp();
   const fileRef = useRef<HTMLInputElement>(null);
   const p = s.prefs;
   const setPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => update(d => { d.prefs[k] = v; });
@@ -78,6 +79,8 @@ export function SettingsView() {
   return (
     <>
       <div className="page-head"><h1>Settings</h1></div>
+
+      <AccountSection />
 
       <section className="card settings-group">
         <h2>General</h2>
@@ -149,7 +152,7 @@ export function SettingsView() {
             onChange={e => { const f = e.target.files?.[0]; if (f) importJSON(f); e.target.value = ''; }}
           />
         </Setting>
-        <Setting title="Reset" desc="Delete all habits and history from this browser.">
+        <Setting title="Reset" desc={account.user ? 'Delete all habits and history from your account, on every device.' : 'Delete all habits and history from this browser.'}>
           <button
             className="btn small danger"
             onClick={() => {
@@ -163,7 +166,11 @@ export function SettingsView() {
         </Setting>
       </section>
 
-      <p className="muted small footnote">Everything is stored only in this browser on this device.</p>
+      <p className="muted small footnote">
+        {account.user
+          ? 'Your habits are saved on this device and backed up to your account.'
+          : 'Everything is stored only in this browser on this device.'}
+      </p>
     </>
   );
 }

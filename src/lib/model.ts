@@ -62,6 +62,7 @@ export function normalizeHabit(h: Partial<Habit> & Record<string, unknown>): Hab
     archivedAt: h.archivedAt || null,
     order: h.order ?? 0,
     versions,
+    ...(typeof h.updatedAt === 'number' ? { updatedAt: h.updatedAt } : {}),
   };
 }
 
@@ -94,6 +95,7 @@ export function hydrate(raw: Partial<AppState>): AppState {
     prefs: { ...d.prefs, ...(raw.prefs || {}) },
     habits: (raw.habits || []).map(h => normalizeHabit(h as Habit & Record<string, unknown>)),
     logs: raw.logs || {},
+    ...(typeof raw.prefsUpdatedAt === 'number' ? { prefsUpdatedAt: raw.prefsUpdatedAt } : {}),
   };
 }
 

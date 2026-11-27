@@ -456,3 +456,23 @@ fieldset .error { margin: 8px 0 0; }
 
 /* ---------- Next.js app shell ---------- */
 .boot { min-height: 100vh; background: var(--bg); }
+
+/* ---------- Account & sync ---------- */
+.brand { display: flex; align-items: center; gap: 10px; }
+.sync-pill {
+  font-size: .7rem; font-weight: 500; padding: 3px 9px; border-radius: 999px; text-decoration: none;
+  background: var(--surface-2); color: var(--muted); white-space: nowrap;
+}
+.sync-pill.synced::before { content: "●"; margin-right: 5px; color: #1f9d6b; font-size: .6rem; }
+.sync-pill.syncing::before { content: "●"; margin-right: 5px; color: var(--muted); font-size: .6rem; animation: blink 1s infinite; }
+.sync-pill.offline::before, .sync-pill.error::before { content: "●"; margin-right: 5px; color: #e09b2d; font-size: .6rem; }
+@keyframes blink { 50% { opacity: .2; } }
+.account-signin > div { flex: 1; }
+.signin-form { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.signin-form input {
+  flex: 1; min-width: 200px; min-height: 44px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--bg); font-size: 1rem; color: var(--ink);
+}
+.signin-form input:focus { outline: none; border-color: var(--ink); }
+.signin-form .btn { min-height: 44px; }
+.account-signin .muted { max-width: 60ch; }

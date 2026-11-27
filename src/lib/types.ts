@@ -29,6 +29,8 @@ export interface Habit {
   archivedAt: string | null;
   order: number;
   versions: RuleVersion[];
+  /** Device time (ms) of the last edit, used to resolve sync conflicts */
+  updatedAt?: number;
 }
 
 export interface Log {
@@ -56,6 +58,7 @@ export interface AppState {
   habits: Habit[];
   /** logs[dateKey][habitId] */
   logs: Record<string, Record<string, Log>>;
+  prefsUpdatedAt?: number;
 }
 
 export interface HabitTemplate {
