@@ -941,6 +941,7 @@ function renderSettings() {
           el('input', { type: 'time', value: p.quietStart, onchange: e => { p.quietStart = e.target.value; save(); } }),
           el('span', {}, 'to'),
           el('input', { type: 'time', value: p.quietEnd, onchange: e => { p.quietEnd = e.target.value; save(); } })))),
+    group('App', installSetting(setting)),
     group('Feedback',
       setting('Haptics', 'A short vibration when you complete a habit (on phones that support it).',
         sw(p.haptics, on => { p.haptics = on; save(); }, 'Haptics')),
@@ -1189,5 +1190,46 @@ setInterval(() => {
     n.onclick = () => { window.focus(); goDay(today()); n.close(); };
   }
 }, 15000);
+
+// =====================================================================
+// Installable app (PWA)
+// =====================================================================
+let installPrompt = null;   // Chrome/Edge/Android hand us this so we can show our own Install button
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installPrompt = e;
+  if (currentTab() === 'settings') render();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  toast('Habits is installed');
+  render();
+});
+
+function installSetting(setting) {
+  const why = 'It opens full-screen from your home screen and works offline.';
+  if (isStandalone()) return setting('Installed app', "You're using the installed version.", el('span', { class: 'tag' }, 'Installed'));
+  if (installPrompt) {
+    return setting('Install app', why, el('button', {
+      class: 'btn small', onclick: async () => {
+        installPrompt.prompt();
+        await installPrompt.userChoice;
+        installPrompt = null;
+        render();
+      },
+    }, 'Install'));
+  }
+  if (isIOS()) return setting('Install app', `In Safari, tap the Share button, then "Add to Home Screen". ${why}`, null);
+  return setting('Install app', `Use your browser's menu: "Install app" or "Add to Home Screen". ${why}`, null);
+}
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(e => console.warn('Offline support unavailable', e));
+  });
+}
 
 render();

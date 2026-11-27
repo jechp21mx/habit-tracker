@@ -444,3 +444,12 @@ fieldset .error { margin: 8px 0 0; }
   .templates { margin: 0 -16px 16px; padding: 0 16px 4px; }
   .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 }
+
+/* ---------- Installed app (PWA) ---------- */
+/* Keep the app bar clear of the notch / status bar when launched from the home screen */
+.appbar { padding-top: max(12px, env(safe-area-inset-top)); }
+@media (max-width: 680px) { .appbar { padding-top: max(14px, env(safe-area-inset-top)); } }
+@media (display-mode: standalone) {
+  body { overscroll-behavior-y: none; }
+  button, .tabs a { -webkit-user-select: none; user-select: none; }
+}
