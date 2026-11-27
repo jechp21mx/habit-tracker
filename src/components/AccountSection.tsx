@@ -17,7 +17,7 @@ function timeAgo(ms: number | null) {
 
 const STATUS_TEXT = {
   syncing: 'Syncing…',
-  synced: 'Up to date',
+  synced: 'Up to date.',
   offline: "You're offline. Changes are saved on this device and will sync when you're back online.",
   error: "Couldn't reach the cloud. Your changes are saved on this device and will retry automatically.",
   'signed-out': '',
@@ -26,9 +26,9 @@ const STATUS_TEXT = {
 
 export function AccountSection() {
   const { account, toast } = useApp();
-  const [step, setStep] = useState<'email' | 'code'>('email');
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
+  const [editingPassword, setEditingPassword] = useState(false);
+  const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,99 +36,67 @@ export function AccountSection() {
     return (
       <section className="card settings-group">
         <h2>Account</h2>
-        <Setting title="Cloud sync" desc="Cloud sync isn't set up for this copy of the app yet. Your habits are saved in this browser." />
+        <Setting title="Cloud sync" desc="Cloud sync isn't set up for this copy of the app. Your habits are saved in this browser." />
       </section>
     );
   }
+  if (!account.user) return null; // signed-out visitors see the sign-in page instead
 
-  if (account.user) {
-    return (
-      <section className="card settings-group">
-        <h2>Account</h2>
-        <Setting title="Signed in" desc={account.user.email}>
-          <button className="btn small" onClick={() => void account.signOut()}>Sign out</button>
-        </Setting>
-        <Setting
-          title="Cloud sync"
-          desc={<>
-            {STATUS_TEXT[account.status]}
-            {account.status !== 'syncing' && <> Last synced {timeAgo(account.lastSyncedAt)}.</>}
-            {account.pending > 0 && account.status !== 'synced' && <> {account.pending} change{account.pending === 1 ? '' : 's'} waiting to upload.</>}
-          </>}
-        >
-          <button className="btn small" disabled={account.status === 'syncing'} onClick={account.syncNow}>Sync now</button>
-        </Setting>
-      </section>
-    );
-  }
-
-  const sendCode = async (e: React.FormEvent) => {
+  const savePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     const sb = getSupabase();
-    if (!sb || !email.trim()) return;
+    if (!sb) return;
     setBusy(true);
     setError(null);
-    const { error: err } = await sb.auth.signInWithOtp({
-      email: email.trim(),
-      options: { shouldCreateUser: true, emailRedirectTo: window.location.origin },
-    });
+    const { error: err } = await sb.auth.updateUser({ password });
     setBusy(false);
     if (err) { setError(err.message); return; }
-    setStep('code');
-    toast('Check your email');
-  };
-
-  const verify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const sb = getSupabase();
-    if (!sb || code.trim().length < 6) return;
-    setBusy(true);
-    setError(null);
-    const { error: err } = await sb.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: 'email' });
-    setBusy(false);
-    if (err) { setError(err.message); return; }
-    setCode('');
-    setStep('email');
-    toast('Signed in. Syncing your habits…');
+    setPassword('');
+    setEditingPassword(false);
+    toast('Password saved. You can now sign in with it on any device.');
   };
 
   return (
     <section className="card settings-group">
       <h2>Account</h2>
-      <div className="setting account-signin">
+      <Setting title="Signed in" desc={account.user.email}>
+        <button className="btn small" onClick={() => void account.signOut()}>Sign out</button>
+      </Setting>
+
+      <div className="setting account-password">
         <div>
-          <div className="name">Sync across your devices</div>
+          <div className="name">Password</div>
           <p className="muted small">
-            Sign in to back up your habits and use them on your phone and computer.
-            Your current habits come with you. No password needed.
+            Optional. A password lets you sign in without waiting for an email, including inside the installed iPhone app.
           </p>
-          {step === 'email' ? (
-            <form className="signin-form" onSubmit={sendCode}>
+          {editingPassword && (
+            <form className="signin-form" onSubmit={savePassword}>
               <input
-                type="email" required autoComplete="email" inputMode="email" placeholder="you@example.com"
-                value={email} onChange={e => setEmail(e.target.value)} aria-label="Email address"
+                type={show ? 'text' : 'password'} required minLength={8} autoComplete="new-password"
+                placeholder="New password (8+ characters)" value={password} onChange={e => setPassword(e.target.value)}
+                aria-label="New password"
               />
-              <button className="btn primary" disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button>
+              <button type="button" className="btn small ghost" onClick={() => setShow(v => !v)}>{show ? 'Hide' : 'Show'}</button>
+              <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
             </form>
-          ) : (
-            <form className="signin-form" onSubmit={verify}>
-              <input
-                required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]*" maxLength={10}
-                placeholder="Code from the email" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
-                aria-label="Sign-in code"
-              />
-              <button className="btn primary" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
-            </form>
-          )}
-          {step === 'code' && (
-            <p className="muted small">
-              We sent a code to {email}. You can also tap the link in the email if you opened it on this device.{' '}
-              <button className="link" onClick={() => { setStep('email'); setError(null); }}>Use a different email</button>
-            </p>
           )}
           {error && <p className="error">{error}</p>}
         </div>
+        {!editingPassword && (
+          <button className="btn small" onClick={() => { setEditingPassword(true); setError(null); }}>Set or change</button>
+        )}
       </div>
+
+      <Setting
+        title="Cloud sync"
+        desc={<>
+          {STATUS_TEXT[account.status]}
+          {account.status !== 'syncing' && <> Last synced {timeAgo(account.lastSyncedAt)}.</>}
+          {account.pending > 0 && account.status !== 'synced' && <> {account.pending} change{account.pending === 1 ? '' : 's'} waiting to upload.</>}
+        </>}
+      >
+        <button className="btn small" disabled={account.status === 'syncing'} onClick={account.syncNow}>Sync now</button>
+      </Setting>
     </section>
   );
 }

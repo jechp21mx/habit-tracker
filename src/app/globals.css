@@ -476,3 +476,33 @@ fieldset .error { margin: 8px 0 0; }
 .signin-form input:focus { outline: none; border-color: var(--ink); }
 .signin-form .btn { min-height: 44px; }
 .account-signin .muted { max-width: 60ch; }
+
+/* ---------- Sign-in page ---------- */
+.signin-page {
+  min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; max-width: none;
+  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+}
+.signin-card {
+  width: min(420px, 100%); background: var(--surface); border-radius: 24px; padding: 32px 28px;
+  box-shadow: var(--shadow), 0 20px 60px rgb(0 0 0 / .06); text-align: center;
+}
+.signin-logo { border-radius: 14px; margin-bottom: 14px; }
+.signin-card h1 { font-size: 1.8rem; letter-spacing: -.03em; font-weight: 700; }
+.signin-card > .muted { margin: 8px auto 24px; max-width: 32ch; line-height: 1.45; }
+.signin-card h2 { font-size: 1.05rem; margin-bottom: 4px; }
+.signin-card .segmented { margin-bottom: 18px; }
+.signin-form-stack { display: flex; flex-direction: column; gap: 14px; text-align: left; }
+.signin-form-stack .field input { font-size: 1rem; }
+.btn.block { width: 100%; min-height: 48px; font-size: .95rem; }
+.center { text-align: center; }
+.code-input { letter-spacing: .4em; font-size: 1.3rem !important; text-align: center; font-weight: 600; }
+.password-wrap { position: relative; }
+.password-wrap input { padding-right: 64px !important; }
+.password-wrap .link { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: .8rem; }
+.signin-notice {
+  margin: 18px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2);
+  font-size: .85rem; text-align: left; line-height: 1.45;
+}
+.signin-card .error { margin: 14px 0 0; text-align: left; font-size: .85rem; }
+.account-password > div { flex: 1; }
+@media (max-width: 680px) { .signin-card { padding: 28px 20px; border-radius: 20px; } }

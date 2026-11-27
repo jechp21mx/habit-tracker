@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { today, todayKey, toKey, nowHM, sameDay, parseKey } from '@/lib/dates';
 import { chime, haptic } from '@/lib/feedback';
 import { dueOn, findHabit, getLog, isDone, isVacation, rule, setLog } from '@/lib/model';
@@ -108,7 +109,10 @@ export default function HabitApp() {
 
   // ---------- Cloud sync ----------
   const engineRef = useRef<SyncEngine | null>(null);
+  const router = useRouter();
   const [user, setUser] = useState<{ id: string; email: string } | null>(null);
+  // Without Supabase configured (e.g. local dev without .env.local) the app runs local-only
+  const [authReady, setAuthReady] = useState(!syncConfigured);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(syncConfigured ? 'signed-out' : 'disabled');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pending, setPending] = useState(0);
@@ -319,7 +323,11 @@ export default function HabitApp() {
     const sb = getSupabase();
     if (!sb) return;
     const toUser = (u: { id: string; email?: string } | null | undefined) => (u ? { id: u.id, email: u.email || '' } : null);
-    sb.auth.getSession().then(({ data }) => setUser(toUser(data.session?.user)));
+    // getSession reads the saved session from this device, so it works offline too
+    sb.auth.getSession().then(({ data }) => {
+      setUser(toUser(data.session?.user));
+      setAuthReady(true);
+    });
     const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
       // Don't call Supabase from inside this callback (it can deadlock); just update state
       const next = toUser(session?.user);
@@ -379,6 +387,11 @@ export default function HabitApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, s === null, applyRemote]);
 
+  // Signing in is required: send signed-out visitors to the sign-in page
+  useEffect(() => {
+    if (syncConfigured && authReady && !user) router.replace('/sign-in');
+  }, [authReady, user, router]);
+
   const syncNow = useCallback(() => { void engineRef.current?.sync(); }, []);
 
   const signOut = useCallback(async () => {
@@ -393,10 +406,9 @@ export default function HabitApp() {
     await sb.auth.signOut();
     clearSyncMeta();
     applyRemote(defaultState());
-    setUser(null);
     setPending(0);
-    toast('Signed out. Your habits are safe in your account.');
-  }, [applyRemote, toast]);
+    setUser(null); // the gate above then shows the sign-in page
+  }, [applyRemote]);
 
   const runInstall = useCallback(async () => {
     if (!installEvent) return;
@@ -414,7 +426,7 @@ export default function HabitApp() {
     startTimer, pauseTimer, cancelTimer, popId, celebrate, installEvent, standalone, ios, runInstall,
     user, syncStatus, lastSyncedAt, pending, syncNow, signOut]);
 
-  if (!value) return <div className="boot" aria-busy="true" />;
+  if (!value || !authReady || (syncConfigured && !user)) return <div className="boot" aria-busy="true" />;
 
   return (
     <AppCtx.Provider value={value}>
